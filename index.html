@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ascii Pixel — Video to ASCII</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:#0b0b10;color:#eee;font:15px system-ui,sans-serif;padding:16px}
+  h1{margin:0 0 4px;font-size:26px} h1 span{color:#00e5ff}
+  p.sub{margin:0 0 14px;color:#9aa}
+  .card{background:#15151d;border:1px solid #262633;border-radius:16px;padding:14px;margin-bottom:14px}
+  #drop{border:2px dashed #3a3a4d;border-radius:14px;padding:26px;text-align:center;cursor:pointer}
+  #drop.over{border-color:#00e5ff;background:#10222a}
+  button,select,input[type=range]{accent-color:#00e5ff}
+  button{background:#00e5ff;color:#04222b;border:0;border-radius:999px;padding:10px 18px;font:inherit;font-weight:700;cursor:pointer}
+  button.ghost{background:#262633;color:#eee}
+  button:disabled{opacity:.45;cursor:default}
+  .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:10px 0}
+  label{color:#bcc;display:flex;gap:8px;align-items:center}
+  select{background:#262633;color:#eee;border:1px solid #3a3a4d;border-radius:8px;padding:7px}
+  #out{width:100%;height:auto;background:#000;border-radius:12px;display:block}
+  #src{max-width:220px;border-radius:10px;display:none}
+  #status{color:#9aa;min-height:20px}
+  .rec{color:#ff5252;font-weight:700}
+</style>
+</head>
+<body>
+<h1>Ascii <span>Pixel</span></h1>
+<p class="sub">Upload a video → get colourful ASCII animation. Everything runs in your browser — the video never leaves your device.</p>
+
+<div class="card">
+  <div id="drop">📁 Drop a video here, or tap to choose<br><small>MP4 / WebM / MOV — processed locally, nothing is uploaded</small></div>
+  <input id="file" type="file" accept="video/*" hidden>
+  <div class="row">
+    <button id="play" disabled>▶ Play</button>
+    <button id="cam" class="ghost">📷 Use camera</button>
+    <span id="status">No video yet.</span>
+  </div>
+  <video id="src" playsinline loop muted></video>
+</div>
+
+<div class="card">
+  <canvas id="out" width="880" height="495"></canvas>
+  <div class="row">
+    <label>Detail <input id="cols" type="range" min="40" max="220" value="110"> <b id="colsVal">110</b></label>
+    <label>Style
+      <select id="style">
+        <option value="color">🎨 Colour (original RGB)</option>
+        <option value="green">💚 Matrix green</option>
+        <option value="amber">🟠 Amber terminal</option>
+        <option value="white">⚪ Mono white</option>
+        <option value="blocks">🧱 Pixel blocks</option>
+      </select></label>
+    <label>Characters
+      <select id="charset">
+        <option value=" .:-=+*#%@">Classic .:-=+*#%@</option>
+        <option value=" .oO#@">Bubbles .oO#@</option>
+        <option value=" 123456789">Numbers</option>
+        <option value=" .:*#">Minimal</option>
+      </select></label>
+    <label><input id="invert" type="checkbox"> Invert</label>
+    <label>Contrast <input id="contrast" type="range" min="50" max="200" value="110"></label>
+  </div>
+  <div class="row">
+    <button id="record" disabled>⏺ Record output (WebM)</button>
+    <button id="snap" class="ghost" disabled>📸 Save frame PNG</button>
+    <button id="copy" class="ghost" disabled>📋 Copy ASCII text</button>
+  </div>
+  <div id="recNote"></div>
+</div>
+
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const video=$('src'),out=$('out'),octx=out.getContext('2d');
+const small=document.createElement('canvas'),sctx=small.getContext('2d',{willReadFrequently:true});
+let ready=false,stream=null,lastText='';
+const FONT='bold 10px "Courier New",monospace';
+octx.font=FONT;
+const CELL_W=octx.measureText('M').width,CELL_H=10;
+
+function setStatus(t){$('status').textContent=t;}
+function loadFile(f){
+  if(!f)return;
+  stopCam();
+  video.srcObject=null;video.src=URL.createObjectURL(f);
+  video.muted=true;
+  setStatus('Loaded '+f.name+' — press Play.');
+}
+$('drop').onclick=()=>$('file').click();
+$('file').onchange=e=>loadFile(e.target.files[0]);
+for(const ev of['dragover','dragenter'])$('drop').addEventListener(ev,e=>{e.preventDefault();$('drop').classList.add('over');});
+for(const ev of['dragleave','drop'])$('drop').addEventListener(ev,e=>{e.preventDefault();$('drop').classList.remove('over');});
+$('drop').addEventListener('drop',e=>loadFile(e.dataTransfer.files[0]));
+video.onloadedmetadata=()=>{
+  ready=true;
+  $('play').disabled=$('record').disabled=$('snap').disabled=$('copy').disabled=false;
+  setStatus(video.videoWidth+'×'+video.videoHeight+' ready.');
+  video.play().catch(()=>{});
+};
+$('play').onclick=()=>{
+  if(video.paused){video.muted=false;video.play();$('play').textContent='⏸ Pause';}
+  else{video.pause();$('play').textContent='▶ Play';}
+};
+video.onplay=()=>$('play').textContent='⏸ Pause';
+video.onpause=()=>$('play').textContent='▶ Play';
+function stopCam(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}}
+$('cam').onclick=async()=>{
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'}});
+    video.src='';video.srcObject=stream;video.muted=true;await video.play();
+    setStatus('Camera live — ASCII in real time.');
+  }catch(e){setStatus('Camera blocked or unavailable.');}
+};
+$('cols').oninput=e=>$('colsVal').textContent=e.target.value;
+
+function render(){
+  requestAnimationFrame(render);
+  if(!ready||video.readyState<2)return;
+  const cols=+$('cols').value,chars=$('charset').value,style=$('style').value;
+  const invert=$('invert').checked,contrast=+$('contrast').value/100;
+  const vw=video.videoWidth,vh=video.videoHeight;
+  const rows=Math.max(8,Math.round(cols*vh/vw*CELL_W/CELL_H));
+  if(small.width!==cols||small.height!==rows){small.width=cols;small.height=rows;}
+  sctx.drawImage(video,0,0,cols,rows);
+  const data=sctx.getImageData(0,0,cols,rows).data;
+  const W=Math.round(cols*CELL_W),H=rows*CELL_H;
+  if(out.width!==W||out.height!==H){out.width=W;out.height=H;}
+  octx.fillStyle='#000';octx.fillRect(0,0,W,H);
+  octx.font=FONT;octx.textBaseline='top';
+  const maxI=chars.length-1;let text='';
+  for(let y=0;y<rows;y++){
+    let line='';
+    for(let x=0;x<cols;x++){
+      const i=(y*cols+x)*4;
+      let r=data[i],g=data[i+1],b=data[i+2];
+      let lum=(0.2126*r+0.7152*g+0.0722*b)/255;
+      lum=Math.min(1,Math.max(0,(lum-.5)*contrast+.5));
+      if(invert)lum=1-lum;
+      const ch=chars[Math.round(lum*maxI)];
+      line+=ch;
+      if(ch===' ')continue;
+      if(style==='blocks'){
+        octx.fillStyle=`rgb(${r},${g},${b})`;
+        octx.fillRect(x*CELL_W,y*CELL_H,CELL_W,CELL_H);
+      }else{
+        octx.fillStyle=style==='color'?`rgb(${r},${g},${b})`
+          :style==='green'?`rgb(${lum*60|0},${120+lum*135|0},${lum*60|0})`
+          :style==='amber'?`rgb(${140+lum*115|0},${80+lum*90|0},0)`
+          :`rgb(${lum*255|0},${lum*255|0},${lum*255|0})`;
+        octx.fillText(ch,x*CELL_W,y*CELL_H);
+      }
+    }
+    text+=line+'\n';
+  }
+  lastText=text;
+}
+requestAnimationFrame(render);
+
+/* export */
+let recorder=null,chunks=[];
+$('record').onclick=()=>{
+  if(recorder){recorder.stop();return;}
+  const tracks=[...out.captureStream(30).getTracks()];
+  try{ /* mix original audio when the browser allows it */
+    const vs=video.captureStream?video.captureStream():null;
+    if(vs)tracks.push(...vs.getAudioTracks());
+  }catch(e){}
+  recorder=new MediaRecorder(new MediaStream(tracks),{mimeType:'video/webm'});
+  chunks=[];
+  recorder.ondataavailable=e=>chunks.push(e.data);
+  recorder.onstop=()=>{
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob(chunks,{type:'video/webm'}));
+    a.download='ascii-pixel.webm';a.click();
+    recorder=null;$('record').textContent='⏺ Record output (WebM)';
+    $('recNote').innerHTML='';
+  };
+  if(video.paused)video.play();
+  recorder.start();
+  $('record').textContent='⏹ Stop & download';
+  $('recNote').innerHTML='<span class="rec">● Recording…</span> plays in real time; stop when done.';
+};
+$('snap').onclick=()=>{
+  const a=document.createElement('a');
+  a.href=out.toDataURL('image/png');a.download='ascii-frame.png';a.click();
+};
+$('copy').onclick=async()=>{
+  try{await navigator.clipboard.writeText(lastText);setStatus('ASCII text copied.');}
+  catch(e){setStatus('Copy blocked by browser.');}
+};
+</script>
+</body>
+</html>
